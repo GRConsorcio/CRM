@@ -16427,7 +16427,7 @@ window.loadAll=async function(){
 -->
 <script type="module">
 import{initializeApp,getApps,getApp}from'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import{getDatabase,ref,get,set,runTransaction}from'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
+import{getDatabase,ref,get,set,onValue,runTransaction}from'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
 
 // ── Configurações dos dois Firebase (um por ranking) ──
 const FB_CONFIGS = {
@@ -16477,6 +16477,53 @@ function getFbApp(key){
 
 // ── Converte nome para chave Firebase (igual ao ranking) ──
 function nomeKey(n){ return n.replace(/[.#$\[\]/]/g,'_'); }
+
+// ── VIRADA DE MÊS DO QUADRO ──
+// Recebe o nó inteiro do Firebase e devolve o nó do mês novo (ou undefined se não há nada a fazer).
+// O mês anterior fica guardado em historico/AAAA-MM. Só anda para frente.
+// A MESMA função existe no painel da Chis e no sync do CRM: se mudar aqui, mude lá.
+function virarMes(no, hoje){
+  if(!no || !no.config || !no.dados) return undefined;
+  const mesAtual=hoje.slice(0,7), mesQuadro=no.config.mesRef;
+  if(mesQuadro && mesQuadro>=mesAtual) return undefined;
+  // Primeira vez (quadro sem mês marcado): só marca, não zera nada.
+  if(!mesQuadro) return {...no,config:{...no.config,mesRef:mesAtual}};
+  const semanas=no.config.semanas||5, dadosNovos={}, snapNovo={};
+  for(const [k,v] of Object.entries(no.dados)){
+    const resto={...v}; delete resto.conversao;
+    dadosNovos[k]={...resto,nome:v.nome||k,s:Array(semanas).fill(0)};
+    snapNovo[k]={data:hoje,base:0,nome:v.nome||k};
+  }
+  const fechado={dados:no.dados,meta:no.config.meta||0,cotasFantasma:no.config.cotasFantasma||0,fechadoEm:new Date().toISOString()};
+  return {...no,
+    config:{...no.config,mesRef:mesAtual,cotasFantasma:0,vendas_dia:0},
+    dados:dadosNovos, snapDia:snapNovo, cotasDia:null,
+    historico:{...(no.historico||{}),[mesQuadro]:fechado}};
+}
+function diaBRT(ms){return new Date(ms).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).split('/').reverse().join('-');}
+
+// Hora do servidor do Firebase (só fica disponível depois de conectado). null = não deu para saber.
+function offsetServidor(db){
+  return new Promise(resolve=>{
+    let parar=null, feito=false;
+    const fim=v=>{ if(feito) return; feito=true; clearTimeout(t); resolve(v); setTimeout(()=>parar&&parar(),0); };
+    const t=setTimeout(()=>fim(null),4000);
+    parar=onValue(ref(db,'.info/serverTimeOffset'),s=>{ if(typeof s.val()==='number') fim(s.val()); });
+  });
+}
+// Antes de somar uma cota, garante que o quadro já está no mês corrente
+// (senão a 1ª venda do mês entraria no mês velho e seria apagada na virada).
+async function garantirMesDoQuadro(db, raiz){
+  try{
+    await get(ref(db,`${raiz}/config`)); // conecta
+    const off=await offsetServidor(db);
+    if(off===null) return;
+    const hoje=diaBRT(Date.now()+off);
+    await runTransaction(ref(db,raiz),atual=>atual===null?atual:virarMes(atual,hoje),{applyLocally:false});
+  }catch(e){ console.warn('[virada de mês] erro:',e.message); }
+}
+// Quadros com virada automática (por enquanto só o da Chis).
+const QUADROS_COM_VIRADA=['equipe_danylo'];
 
 // ── Calcula a semana do mês (0-indexed) baseado na data da venda ──
 // Lógica: semana 1 = dias 1-7, semana 2 = dias 8-14, semana 3 = dias 15-21, semana 4 = dias 22+
@@ -16555,6 +16602,7 @@ function isDataDeHojeBRT(dataISO){
 // só no total geral (usado por reprovar/devolver venda antiga).
 async function incrementarCotaFirebase(fbKey, raiz, nomeVendedorCRM, semanaIdx, delta=1, opts={}){
   const db = getDatabase(getFbApp(fbKey));
+  if(QUADROS_COM_VIRADA.includes(raiz)) await garantirMesDoQuadro(db, raiz);
   const dadosRef = ref(db, `${raiz}/dados`);
   const snap = await get(dadosRef);
   const dadosVal = snap.val() || {};
@@ -16975,6 +17023,12 @@ window.sincronizarVendaFirebase = async function(lead, venda, vendedor, equipe, 
     }
 
     const raiz = await resolverRaizEquipe(fbKey, nomeEquipe);
+    // Venda de mês anterior não mexe no quadro do mês atual (reprovar uma venda
+    // do mês passado tirava cota da semana equivalente do mês novo).
+    if(QUADROS_COM_VIRADA.includes(raiz) && venda.created_at && diaBRT(venda.created_at).slice(0,7) < diaBRT(Date.now()).slice(0,7)){
+      console.log(`[FB Ranking] Venda de mês anterior (${vendedor.name}) — quadro do mês atual não alterado.`);
+      return;
+    }
     const ok = await incrementarCotaFirebase(fbKey, raiz, vendedor.name, semanaIdx, delta, {compensarSnapBase: !vendaDeHoje});
     if(ok){
       const n=document.getElementById('notify');
