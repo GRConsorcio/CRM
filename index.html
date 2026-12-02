@@ -2111,6 +2111,12 @@ document.addEventListener('DOMContentLoaded', function(){
         <div class="upload-sub">Comprovante de pagamento — PDF, JPG, PNG</div>
       </div>
       <div id="preview-comprovante" style="margin-top:6px"></div>
+      <div style="margin-top:8px">
+        <label style="font-size:10.5px;color:var(--muted2);display:block;margin-bottom:4px">
+          Observação / Cota do comprovante inicial <span style="color:var(--gold)">(obrigatório se Qtd. de Cotas &gt; 1)</span>
+        </label>
+        <input class="inp" id="v-comp-obs" placeholder="Ex: Cota 1 e 2, grupo 10000/1234, ou Todas as cotas">
+      </div>
     </div>
 
     <div class="modal-btns">
@@ -7122,7 +7128,7 @@ function _vendaComprovantesHtml(venda,comps){
   const pode=_podeConferirVenda();
   const ehSupervisor=CUProfile?.role==='supervisor';
   const podeEnviar=pode||ehSupervisor||venda.vendedor_id===CU.id;
-  const hoje=new Date();
+  const qtdCotas=Math.max(1,Number(venda?.qtd_cotas)||1);
   const badge=c=>{
     if(c.tipo==='inadimplencia') return '<span class="badge b-canc">Inadimplência informada</span>';
     return c.status==='aprovado'?'<span class="badge b-aprov">Conferido</span>'
@@ -7131,17 +7137,19 @@ function _vendaComprovantesHtml(venda,comps){
   };
   const linhas=[2,3,4,5,6].map(n=>{
     const lista=comps.filter(c=>c.numero_parcela===n);
+    const compsEnviados=lista.filter(c=>c.tipo==='comprovante'&&c.status!=='recusado');
     const ok=lista.some(c=>c.tipo==='comprovante'&&c.status==='aprovado');
     const env=lista.some(c=>c.tipo==='comprovante'&&c.status==='pendente');
     const inad=!ok&&lista.length&&lista[lista.length-1].tipo==='inadimplencia';
     const estado=ok?'<span class="badge b-aprov">Paga</span>':inad?'<span class="badge b-canc">Inadimplente</span>':env?'<span class="badge b-pend">Em conferência</span>':'<span class="badge" style="background:var(--surface2);color:var(--muted2)">Sem comprovante</span>';
+    const progCotas=qtdCotas>1?`<span class="badge" style="background:rgba(201,168,76,.14);color:var(--gold2);border:1px solid var(--gold-dim)">${compsEnviados.length} de ${qtdCotas} cotas</span>`:'';
     const itens=lista.map(c=>`<div class="cp-item">
       <div class="cp-main">
         ${badge(c)}
         ${c.storage_path?`<a href="#" onclick="abrirComprovante('${escJs(c.storage_path)}');return false" class="cp-file">${_fEsc(c.nome_arquivo||'comprovante')}</a>`:''}
         <span class="cp-meta">${_fData(c.enviado_em)} · ${_fEsc(findUser(c.enviado_por)?.name||'—')}</span>
       </div>
-      ${c.observacao?`<div class="cp-obs">${_fEsc(c.observacao)}</div>`:''}
+      ${c.observacao?`<div class="cp-obs" style="color:var(--gold2);font-weight:600">Ref. cota: ${_fEsc(c.observacao)}</div>`:''}
       ${c.status==='recusado'&&c.motivo_recusa?`<div class="cp-obs" style="color:var(--red)">Motivo: ${_fEsc(c.motivo_recusa)}</div>`:''}
       ${c.conferido_por?`<div class="cp-meta">Conferido por ${_fEsc(findUser(c.conferido_por)?.name||'—')} em ${_fData(c.conferido_em)}</div>`:''}
       <div class="cp-actions">
@@ -7151,7 +7159,7 @@ function _vendaComprovantesHtml(venda,comps){
       </div>
     </div>`).join('');
     return `<div class="cp-row">
-      <div class="cp-head"><strong>${n}ª parcela</strong> ${estado}
+      <div class="cp-head"><strong>${n}ª parcela</strong> ${estado} ${progCotas}
         ${podeEnviar?`<span class="cp-btns">
           <label class="btn-sm" style="cursor:pointer">+ Anexar comprovante
             <input type="file" accept="image/*,application/pdf" style="display:none" onchange="enviarComprovanteParcela('${venda.id}','${venda.lead_id||''}',${n},this.files[0]);this.value=''">
@@ -7163,17 +7171,29 @@ function _vendaComprovantesHtml(venda,comps){
     </div>`;
   }).join('');
   const totalOk=[2,3,4,5,6].filter(n=>comps.some(c=>c.numero_parcela===n&&c.tipo==='comprovante'&&c.status==='aprovado')).length;
+  const cotasBadge=`<span class="badge" style="background:rgba(201,168,76,.14);color:var(--gold2);border:1px solid var(--gold-dim);margin-left:6px">${qtdCotas} ${qtdCotas===1?'cota':'cotas'}</span>`;
   return `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px">
-      <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--gold-dim)">Comprovantes de parcelas (2ª a 6ª)</div>
+      <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--gold-dim)">Comprovantes de parcelas (2ª a 6ª) ${cotasBadge}</div>
       <span style="font-size:11px;color:var(--muted2)">${totalOk} de 5 conferidos</span>
     </div>
-    <div style="font-size:11.5px;color:var(--muted2);margin-bottom:10px;line-height:1.5">Anexe o comprovante de cada parcela <strong>antes do dia ${PRAZO_COMPROVANTE_DIA}</strong>. Se o cliente não pagou, use "Informar inadimplência" para o pós-venda agir.</div>
+    <div style="font-size:11.5px;color:var(--muted2);margin-bottom:10px;line-height:1.5">Anexe o comprovante de cada parcela <strong>antes do dia ${PRAZO_COMPROVANTE_DIA}</strong>${qtdCotas>1?' e informe obrigatoriamente a qual cota/contrato ele se refere':''}. Se o cliente não pagou, use "Informar inadimplência" para o pós-venda agir.</div>
     ${linhas}`;
 }
 
 async function enviarComprovanteParcela(vendaId,leadId,n,file){
   if(!file) return;
   if(file.size>15*1024*1024){ toast('Arquivo maior que 15 MB.','err'); return; }
+  const venda=allVendas.find(v=>v.id===vendaId);
+  const qtdCotas=Math.max(1,Number(venda?.qtd_cotas)||1);
+  const obsPrompt=prompt(
+    `${qtdCotas>1?`Esta venda possui ${qtdCotas} cotas. `:''}A qual cota/contrato este comprovante da ${n}ª parcela se refere?\n(Ex: 10000/1234, cota 2 de ${qtdCotas}, ou todas)`
+  );
+  if(obsPrompt===null) return;
+  const obsClean=obsPrompt.trim();
+  if(qtdCotas>1 && obsClean.length<2){
+    toast(`Venda com ${qtdCotas} cotas: informe a qual cota/contrato este comprovante se refere.`,'err');
+    return;
+  }
   const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,'_').slice(0,80);
   const path=`${vendaId}/p${n}-${Date.now()}-${Math.random().toString(36).slice(2,8)}-${safeName}`;
   toast('Enviando comprovante...','ok');
@@ -7181,13 +7201,14 @@ async function enviarComprovanteParcela(vendaId,leadId,n,file){
   if(upErr){ toast('Erro ao enviar: '+upErr.message,'err'); return; }
   const{error}=await sb.from('crm_venda_comprovantes').insert({
     venda_id:vendaId,lead_id:leadId||null,numero_parcela:n,tipo:'comprovante',
-    storage_path:path,nome_arquivo:file.name,mime:file.type||null,tamanho:file.size,enviado_por:CU.id
+    storage_path:path,nome_arquivo:file.name,mime:file.type||null,tamanho:file.size,
+    observacao:obsClean||null,enviado_por:CU.id
   });
   if(error){
     await sb.storage.from('crm-comprovantes').remove([path]).catch(()=>{});
     toast('Erro ao registrar comprovante: '+error.message,'err'); return;
   }
-  if(leadId) sb.from('crm_historico').insert({lead_id:leadId,user_id:CU.id,tipo:'Comprovante de parcela',descricao:`Comprovante da ${n}ª parcela anexado por ${CUProfile?.name||CU.email}.`,created_at:new Date().toISOString()}).then(()=>{});
+  if(leadId) sb.from('crm_historico').insert({lead_id:leadId,user_id:CU.id,tipo:'Comprovante de parcela',descricao:`Comprovante da ${n}ª parcela anexado por ${CUProfile?.name||CU.email}.${obsClean?' Ref. cota: '+obsClean:''}`,created_at:new Date().toISOString()}).then(()=>{});
   toast('Comprovante enviado para conferência.','ok');
   renderVendaFluxo(vendaId);
 }
@@ -7441,6 +7462,8 @@ async function renderComprovantesDia(showFeedback){
         const v=d.venda_id?_compDiaFindVenda(d.venda_id):null;
         const stVenda=v?.status_venda||'Pendente';
         const status1a=stVenda==='Aprovado'?'aprovado':(stVenda==='Cancelado'||stVenda==='SemRetorno')?'recusado':'pendente';
+        const mObs=String(v?.observacoes||'').match(/\[Comprovante 1ª:\s*([^\]]+)\]/i);
+        const obsDoc=mObs?mObs[1].trim():'Comprovante inicial anexado na venda (1ª parcela)';
         return {
           uid:'doc:'+d.id,
           id:d.id,
@@ -7451,7 +7474,7 @@ async function renderComprovantesDia(showFeedback){
           status:status1a,
           storage_path:d.storage_path||'',
           nome_arquivo:String(d.nome||'').replace(/^\[Comprovante de Pagamento\]\s*/,''),
-          observacao:'Comprovante inicial anexado na venda (1ª parcela)',
+          observacao:obsDoc,
           motivo_recusa:'',
           criado_em:d.created_at,
           enviado_por:d.uploaded_by||(v?.vendedor_id)||null,
@@ -7608,6 +7631,9 @@ function renderComprovantesDiaVisao(){
     const hora=_fmtHoraBRT(r.criado_em);
     const dia=range.fromDay!==range.toDay?`<div style="font-size:10px;color:var(--muted2)">${_fmtDataCurtaBRT(r.criado_em)}</div>`:'';
     const grupoCota=v?(v.grupo||'—')+' / '+(v.cota||'—'):'—';
+    const qtdCotas=Math.max(1,Number(v?.qtd_cotas)||1);
+    const envParcela=r.venda_id?rows.filter(x=>x.venda_id===r.venda_id&&x.parcela===r.parcela&&x.tipo==='comprovante'&&x.status!=='recusado').length:1;
+    const cotasHtml=qtdCotas>1?`<div style="margin-top:2px"><span class="badge" style="background:rgba(201,168,76,.14);color:var(--gold2);border:1px solid var(--gold-dim);font-size:10px">${qtdCotas} cotas (${envParcela} env.)</span></div>`:'';
     const parcelaVal=v?.parcela?`<div style="font-size:10px;color:var(--muted2)">${brl(v.parcela)}</div>`:'';
 
     let stBadge='';
@@ -7619,7 +7645,7 @@ function renderComprovantesDiaVisao(){
     const arqLink=r.storage_path
       ?`<a href="#" class="cp-file" onclick="abrirComprovanteBucket('${escJs(r.bucket)}','${escJs(r.storage_path)}');return false">${_fEsc(r.nome_arquivo||'Abrir comprovante')}</a>`
       :'<span style="color:var(--muted2)">Sem anexo</span>';
-    const obsHtml=r.observacao?`<div style="font-size:11px;color:var(--muted2);margin-top:2px">${_fEsc(r.observacao)}</div>`:'';
+    const obsHtml=r.observacao?`<div style="font-size:11px;color:var(--gold2);margin-top:2px;font-weight:600">Ref. cota: ${_fEsc(r.observacao)}</div>`:'';
     const motHtml=r.motivo_recusa?`<div style="font-size:11px;color:var(--red);margin-top:2px">Motivo: ${_fEsc(r.motivo_recusa)}</div>`:'';
 
     const acoes=[];
@@ -7635,7 +7661,7 @@ function renderComprovantesDiaVisao(){
       <td><span class="badge" style="background:rgba(201,168,76,.14);color:var(--gold2);border:1px solid var(--gold-dim)">${r.parcela}ª parcela</span></td>
       <td style="font-weight:700;color:var(--gold2);cursor:${r.lead_id?'pointer':'default'}" ${r.lead_id?`onclick="openDetail('${r.lead_id}','comprovantes-dia')"`:''}>${_fEsc(cliNome)}</td>
       <td style="font-size:12px">${_fEsc(vendNome)}</td>
-      <td style="font-size:11.5px;color:var(--muted2)">${_fEsc(grupoCota)}${parcelaVal}</td>
+      <td style="font-size:11.5px;color:var(--muted2)">${_fEsc(grupoCota)}${cotasHtml}${parcelaVal}</td>
       <td style="max-width:260px">${arqLink}${obsHtml}${motHtml}</td>
       <td>${stBadge}</td>
       <td><div style="display:flex;gap:4px;flex-wrap:wrap">${acoes.join('')}</div></td>
@@ -8250,7 +8276,7 @@ function openModal(type){
     ['preview-foto','preview-contrato','preview-boleto','preview-comprovante'].forEach(id=>{
       const el=document.getElementById(id); if(el) el.innerHTML='';
     });
-    ['v-doc-foto','v-contrato','v-boleto','v-comprovante'].forEach(id=>{
+    ['v-doc-foto','v-contrato','v-boleto','v-comprovante','v-comp-obs'].forEach(id=>{
       const el=document.getElementById(id); if(el) el.value='';
     });
     // Se é edição: mostra docs existentes em cada categoria
@@ -8778,6 +8804,12 @@ async function _saveVendaInner(){
 
   const lead=allLeads.find(l=>l.id===vendaLeadId);
   const qtdCotas = Math.max(1, parseInt(v('v-qtd-cotas'))||1);
+  const compObs = v('v-comp-obs').trim();
+  if(catFiles.comprovante.length>0 && qtdCotas>1 && compObs.length<2){
+    toast(`Venda com ${qtdCotas} cotas: informe na observação do comprovante a qual cota/contrato ele se refere.`,'err');
+    document.getElementById('v-comp-obs')?.focus();
+    return;
+  }
 
   // ── Checagem de "Venda Sem Retorno" (só em venda NOVA, não em edição) ──
   // Se o telefone ou nome do lead bater com algum bloqueio ativo (status
@@ -8819,12 +8851,16 @@ async function _saveVendaInner(){
   }
   // Fallback final: usa quem está logado (só se realmente não tiver vendedor no lead)
   if(!vendedorId) vendedorId = CU.id;
+  const obsBase=v('v-obs');
+  const obsComComp=compObs
+    ? (obsBase ? obsBase.replace(/\[Comprovante 1ª:[^\]]*\]\s*/ig,'').trim() + `\n[Comprovante 1ª: ${compObs}]` : `[Comprovante 1ª: ${compObs}]`)
+    : obsBase;
   const updatePayload={
     cpf:v('v-cpf'),data_nascimento:v('v-nasc')||null,tipo_pessoa:tipoPessoa,
     grupo:v('v-grupo')||null,cota:v('v-cota')||null,
     valor_credito:parseBrl(v('v-credito'))||null,
     parcela:parseBrl(v('v-parcela'))||null,
-    observacoes:v('v-obs')||null,
+    observacoes:obsComComp||null,
     qtd_cotas:qtdCotas,
     redutor:v('v-redutor')||null,
     dia_vencimento_base:v('v-dia-base')||null,
